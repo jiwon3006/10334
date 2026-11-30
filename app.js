@@ -4,6 +4,7 @@ const TF = 'https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js'
 const MODEL = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
 const $ = id => document.getElementById(id);
 const video = $('video'), canvas = $('overlay'), ctx = canvas.getContext('2d');
+const viewEl = document.querySelector('.view');
 const DURATION = 1500, STEPS = 20, MAX_GAP = 150;
 // Allow RAF timestamp jitter, but never process the same decoded frame twice.
 const DETECT_INTERVAL = 1000 / 30 - 2;
@@ -13,7 +14,10 @@ let trackingSamples = [], lastStats = 0;
 const trackingInfo = document.createElement('p');
 trackingInfo.id = 'trackingInfo'; trackingInfo.className = 'note';
 trackingInfo.textContent = '분석 FPS — · 한 손 추적 · 목표 최대 30회/초';
-document.querySelector('.view').after(trackingInfo);
+viewEl.after(trackingInfo);
+function setHandDetected(detected) {
+  viewEl.classList.toggle('hand-detected', Boolean(detected));
+}
 function resetTrackingStats() { trackingSamples = []; lastStats = 0; }
 function updateTrackingStats(now, found) {
   trackingSamples.push({t:now,found});
@@ -76,6 +80,12 @@ for (let c=0;c<2;c++) $('name'+c).onchange = () => {
   }
   names[c] = name; ring = []; clearPrediction(); controls();
 };
+for (let c=0;c<2;c++) $('undo'+c).onclick = () => {
+  if (!data[c].length) return;
+  data[c].pop();
+  say(`${names[c]} 직전 1회 기록을 취소했습니다. (현재 ${data[c].length}회)`);
+  controls();
+};
 const say = text => $('status').textContent = text;
 function controls() {
   const busy = loading || training || !!capture;
@@ -83,11 +93,13 @@ function controls() {
   $('stop').disabled = !stream || training;
   for (let c = 0; c < 2; c++) {
     $('record'+c).disabled = busy || !stream;
+    $('undo'+c).disabled = busy || data[c].length === 0;
     $('count'+c).textContent = data[c].length;
     $('goal'+c).textContent = target;
     $('name'+c).disabled = busy;
     $('label'+c).textContent = names[c];
     $('record'+c).setAttribute('aria-label', `${names[c]} 1회 기록`);
+    $('undo'+c).setAttribute('aria-label', `${names[c]} 직전 1회 취소`);
   }
   $('train').disabled = busy || data.some(d => d.length < target);
   $('target').disabled = busy;
@@ -140,6 +152,7 @@ $('start').onclick = async () => {
 function stopCamera() {
   cancelAnimationFrame(raf); stream?.getTracks().forEach(t => t.stop()); stream = null;
   video.srcObject = null; capture = null; predicting = false; ring = [];
+  setHandDetected(false);
   resetTrackingStats(); trackingInfo.textContent = '분석 FPS — · 카메라 꺼짐';
   ctx.clearRect(0,0,canvas.width,canvas.height); $('cue').textContent = '카메라 꺼짐'; clearPrediction(); controls();
 }
@@ -185,6 +198,7 @@ function draw(points) {
   points.forEach(p=>{ctx.beginPath();ctx.arc(p.x*canvas.width,p.y*canvas.height,4,0,Math.PI*2);ctx.fill();});
 }
 function processFrame(points, now) {
+  setHandDetected(Boolean(points));
   draw(points);
   if(capture && now < capture.start) { $('cue').textContent = `준비 ${Math.ceil((capture.start-now)/1000)}`; return; }
   if (capture) capture.attempts++;
@@ -276,4 +290,3 @@ $('train').onclick=async()=>{
 $('predict').onclick=()=>{predicting=!predicting;ring=[];clearPrediction(predicting?'1.5초 동안 손 모양을 유지하거나 동작을 보여 주세요.':'예측 중지');controls();};
 $('reset').onclick=()=>{data=[[],[]];model?.dispose();model=null;trainedCounts=null;predicting=false;ring=[];$('progress').value=0;$('training').textContent='학습 데이터 대기 중';clearPrediction();say('데이터와 모델을 지웠습니다.');controls();};
 controls();
-
